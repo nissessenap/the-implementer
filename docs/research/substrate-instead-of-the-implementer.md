@@ -10,6 +10,26 @@ agent.
 **Short answer:** **No, not now. Re-check if Substrate gains a run-to-completion mode,
 which nobody has asked it for yet (§7). A workable one-shot path exists today if we build the exit signal ourselves (§6).**
 
+> **Update 2026-12-07.** Two of the facts below have moved. The verdict stands, for
+> fewer reasons:
+>
+> - **Substrate is 1.0.** [v1.0.0][s100] shipped 2026-11-05, and v1.0.1 is current. The
+>   README now commits to compatibility of the public API, CLI and config formats
+>   (README:83). The weekly breaking release train argued in §1 and §4 is over, and
+>   §7's criterion 2 is met.
+> - **[#2211][s2211] is closed.** A sandbox or VM that dies now moves its actor to
+>   `CRASHED`, and over-memory kills are reported (#2695, #3106, #3429).
+>   **It is not run-to-completion.** An app process that exits while the sandbox stays
+>   up is logged with its exit code (#4145, #4250), but the actor **still stays
+>   `RUNNING`**. That case is [#2972][s2972] (open), and the design is
+>   [#3775][s3775] (open). An OOM kill inside the guest is still silent
+>   ([#3615][s3615]).
+> - **Unchanged:** no Helm chart, no k3s mention, Postgres and an object store
+>   required, and no run-to-completion request found. §7's criteria 1 and 3 still fail.
+>   [#3775][s3775] is now the place to ask for a readable exit status, not #2211.
+> - Kubernetes support is now stated as *"the latest stable release … and the previous
+>   minor"* (README:87), so 1.36–1.37 today. That is narrower than our 1.35–1.37.
+
 Substrate has caught up on the credential side faster than #64 predicted. Transparent
 egress interception with fail-closed credential injection is now merged and graduated
 from experimental. But Substrate is built for a different workload.
@@ -26,7 +46,7 @@ and a report afterwards.
 - We would rebuild the part Substrate lacks, which is a way to learn that a run has ended
   and what it produced.
 - We would add Postgres, an object store, Kubernetes 1.36+ with beta APIs, and a pre-1.0
-  API that breaks weekly.
+  API that breaks weekly. *(The API part is outdated: 1.0 shipped 2026-11-05.)*
 
 **How these sources were read:**
 - **Substrate:** three agents read it at HEAD `e4943430` (release v0.5.0, 2026-10-14) in
@@ -69,14 +89,15 @@ and a report afterwards.
 - **Stability:** *"pre-1.0. We are not making any guarantees about backward
   compatibility"* (README:75-77). The architecture doc says *"Much of this architecture is
   aspirational, and is not yet implemented!"* (architecture.md:3). v0.5.0 alone lists 10
-  breaking changes.
+  breaking changes. *Outdated: v1.0.0 (2026-11-05) commits to API, CLI and config
+  compatibility.*
 
 ## 2. Why it does not fit a run
 
 | What a run needs (ADR 0002/0004) | Substrate |
 | --- | --- |
 | Start once, run to completion | Create leaves an actor SUSPENDED. It starts on an inbound request or an explicit `ResumeActor`. No issue or discussion asks for a batch mode (§7). §6 builds one on top. |
-| A terminal state when the agent exits | **None.** When the app container exits, the actor *still shows RUNNING* (observability.md:207, Substrate issue #2211). CRASHED only means the sandbox died or was evicted. |
+| A terminal state when the agent exits | **None.** When the app container exits, the actor *still shows RUNNING* (observability.md:207, Substrate issue #2211). CRASHED only means the sandbox died or was evicted. *2026-12: sandbox death and over-memory kills now reach CRASHED. An app exit is logged with its exit code, but the actor still shows RUNNING (#2972).* |
 | A result channel (`/dev/termination-log` blob) | **None.** No exit code, no result, no watch or stream RPC. You poll `GetActor`. |
 | Reporting endings the agent cannot report (OOM, deadline, eviction, pull failure) | Lifecycle events are emitted as OTLP log records, not as an API. |
 | Logs after the run | `kubectl ate logs` reads the current worker pod only. History needs a central log backend. |
@@ -173,7 +194,8 @@ Line counts are non-test and come from the inventory at `ee0bd91`.
 **Add**
 - Operating Postgres, an object store, `atelet`, the workers, `atenet` and the OIDC issuer.
 - A cluster floor of Kubernetes 1.36+ with beta APIs, and no k3s path.
-- Tracking a weekly pre-1.0 release train whose last release carried 10 breaking changes.
+- ~~Tracking a weekly pre-1.0 release train whose last release carried 10 breaking
+  changes.~~ Gone with 1.0 (2026-11-05).
 
 So "a small trigger" is not what remains. What remains is the trigger plus the whole
 product layer plus the providers, now resting on a runtime with no notion of "finished".
@@ -237,6 +259,9 @@ would build the exit signal and the deadline ourselves. Everything below comes f
      shows RUNNING ([#2211][s2211]), and a sleeping one is at least honest about it.
 5. **Endings with no result: a reaper, as the deadline.** OOM, a sandbox crash and a hang
    all look like RUNNING (#2211), so a deadline is the only thing that catches them.
+   *2026-12: a sandbox crash and an over-memory kill now reach CRASHED, so the reaper
+   catches those right away. An OOM inside the guest (#3615) and a hang still wait for
+   the deadline.*
    - A loop runs `ListActors` over the atespace.
    - It deletes anything older than the deadline, judged by creation time in the actor's
      metadata, and anything in `CRASHED`.
@@ -310,8 +335,10 @@ Revisit when **all** of these hold:
      - [#185][s185] proposes an exec channel.
    - A run-to-completion mode would have to be **requested by us**, and #2211 is the
      natural place to ask. Exit-status capture is the piece both needs share.
-2. It tags a **1.0**, or at least a release with no breaking changes, so that the version
-   skew policy applies.
+     *2026-12: #2211 closed as fixed for sandbox death only. Ask on [#3775][s3775]
+     (design) or [#2972][s2972] (app exit leaves RUNNING) instead.*
+2. ✅ *Met 2026-11-05 (v1.0.0).* It tags a **1.0**, or at least a release with no
+   breaking changes, so that the version skew policy applies.
 3. It **installs on our local test cluster** (k3s or kind) without hand-patching.
 
 If 1 lands, the move becomes "delete the Job builder, the informer and the proxy data
@@ -334,4 +361,8 @@ path; write three providers". That *is* close to the small layer hoped for here.
 [s2212]: https://github.com/agent-substrate/substrate/issues/2212
 [s450]: https://github.com/agent-substrate/substrate/issues/450
 [s185]: https://github.com/agent-substrate/substrate/issues/185
+[s100]: https://github.com/agent-substrate/substrate/releases/tag/v1.0.0
+[s2972]: https://github.com/agent-substrate/substrate/issues/2972
+[s3775]: https://github.com/agent-substrate/substrate/issues/3775
+[s3615]: https://github.com/agent-substrate/substrate/issues/3615
 [flue]: flue-and-the-orchestrator-question.md
